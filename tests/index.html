@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dialed In — logic tests</title>
+<style>
+  body { background: #1C1C1E; color: #F2F2F2; font: 14px/1.6 ui-monospace, Menlo, monospace; padding: 24px; }
+  .pass { color: #2E9C6C; }
+  .fail { color: #E06060; }
+  h1 { font-size: 16px; margin-bottom: 12px; }
+  #summary { font-weight: 700; margin-bottom: 14px; }
+</style>
+</head>
+<body>
+<h1>Dialed In — tolerance formula &amp; grid tests</h1>
+<div id="summary">Running…</div>
+<div id="out"></div>
+<script src="../logic.js"></script>
+<script>
+(function () {
+  'use strict';
+  var L = DIL;
+  var results = [];
+
+  function t(name, fn) {
+    try { fn(); results.push({ name: name, ok: true }); }
+    catch (e) { results.push({ name: name, ok: false, err: String(e && e.message || e) }); }
+  }
+  function eq(actual, expected, what) {
+    var a = JSON.stringify(actual), b = JSON.stringify(expected);
+    if (a !== b) throw new Error((what || 'value') + ': expected ' + b + ', got ' + a);
+  }
+
+  /* ---- worked examples from the brief: required units & misses allowed ---- */
+
+  // Week (N=7)
+  t('week strict: 7 required, 0 misses', function () {
+    eq(L.requiredUnits(7, 'strict'), 7); eq(L.missesAllowed(7, 'strict'), 0);
+  });
+  t('week balanced: 6 required, 1 miss', function () {
+    eq(L.requiredUnits(7, 'balanced'), 6); eq(L.missesAllowed(7, 'balanced'), 1);
+  });
+  t('week flexible: 5 required, 2 misses', function () {
+    eq(L.requiredUnits(7, 'flexible'), 5); eq(L.missesAllowed(7, 'flexible'), 2);
+  });
+
+  // Month (N=30)
+  t('month(30) strict: 27 required, 3 misses', function () {
+    eq(L.requiredUnits(30, 'strict'), 27); eq(L.missesAllowed(30, 'strict'), 3);
+  });
+  t('month(30) balanced: 24 required, 6 misses', function () {
+    eq(L.requiredUnits(30, 'balanced'), 24); eq(L.missesAllowed(30, 'balanced'), 6);
+  });
+  t('month(30) flexible: 20 required, 10 misses', function () {
+    eq(L.requiredUnits(30, 'flexible'), 20); eq(L.missesAllowed(30, 'flexible'), 10);
+  });
+
+  // Year (N=52)
+  t('year strict: 47 required, 5 misses', function () {
+    eq(L.requiredUnits(52, 'strict'), 47); eq(L.missesAllowed(52, 'strict'), 5);
+  });
+  t('year balanced: 42 required, 10 misses', function () {
+    eq(L.requiredUnits(52, 'balanced'), 42); eq(L.missesAllowed(52, 'balanced'), 10);
+  });
+  t('year flexible: 34 required, 18 misses', function () {
+    eq(L.requiredUnits(52, 'flexible'), 34); eq(L.missesAllowed(52, 'flexible'), 18);
+  });
+
+  // ceil behavior: never quietly more lenient than the label
+  t('ceiling rounds required UP (31-day strict = 28 required)', function () {
+    eq(L.requiredUnits(31, 'strict'), 28); // 27.9 -> 28
+    eq(L.requiredUnits(29, 'flexible'), 19); // 18.85 -> 19
+    eq(L.requiredUnits(28, 'balanced'), 23); // 22.4 -> 23
+  });
+
+  /* ---- calendar-month duration uses actual days in that month ---- */
+
+  t('daysInMonthOf: Feb 2026 = 28, Feb 2028 = 29 (leap), Jul = 31, Apr = 30', function () {
+    eq(L.daysInMonthOf('2026-02-15'), 28);
+    eq(L.daysInMonthOf('2028-02-01'), 29);
+    eq(L.daysInMonthOf('2026-07-12'), 31);
+    eq(L.daysInMonthOf('2026-04-01'), 30);
+  });
+
+  t('unitCount: week=7, month=days in start month, year=52', function () {
+    eq(L.unitCount('week', '2026-07-12'), 7);
+    eq(L.unitCount('month', '2026-02-10'), 28);
+    eq(L.unitCount('month', '2026-07-12'), 31);
+    eq(L.unitCount('year', '2026-07-12'), 52);
+  });
+
+  /* ---- unit date spans ---- */
+
+  t('week units are 7 consecutive days from start', function () {
+    var u = L.unitDates('week', '2026-07-12');
+    eq(u.length, 7);
+    eq(u[0], { start: '2026-07-12', end: '2026-07-12' });
+    eq(u[6], { start: '2026-07-18', end: '2026-07-18' });
+  });
+
+  t('year units are 52 consecutive 7-day spans', function () {
+    var u = L.unitDates('year', '2026-07-12');
+    eq(u.length, 52);
+    eq(u[0], { start: '2026-07-12', end: '2026-07-18' });
+    eq(u[1], { start: '2026-07-19', end: '2026-07-25' });
+    eq(u[51], { start: '2027-07-04', end: '2027-07-10' });
+  });
+
+  t('addDays crosses month/year boundaries', function () {
+    eq(L.addDays('2026-12-31', 1), '2027-01-01');
+    eq(L.addDays('2026-03-01', -1), '2026-02-28');
+    eq(L.addDays('2028-02-28', 1), '2028-02-29');
+  });
+
+  /* ---- grid: one tile per check-in unit, capped at 8 cols ---- */
+
+  t('gridFor: N=7 -> 3x3, N=30 -> 6x5, N=52 -> 8x7 (cap applied)', function () {
+    eq(L.gridFor(7), { cols: 3, rows: 3 });
+    eq(L.gridFor(30), { cols: 6, rows: 5 });
+    eq(L.gridFor(52), { cols: 8, rows: 7 });
+  });
+
+  t('tileRects: exactly N tiles for every possible N', function () {
+    [7, 28, 29, 30, 31, 52].forEach(function (N) {
+      eq(L.tileRects(N).length, N, 'N=' + N);
+    });
+  });
+
+  t('tileRects: tiles fully cover the image (rows sum to 100% width)', function () {
+    [7, 28, 29, 30, 31, 52].forEach(function (N) {
+      var rects = L.tileRects(N);
+      var byRow = {};
+      rects.forEach(function (r) {
+        byRow[r.y] = (byRow[r.y] || 0) + r.w;
+        if (r.x + r.w > 100.001 || r.y + r.h > 100.001) throw new Error('tile overflows at N=' + N);
+      });
+      Object.keys(byRow).forEach(function (y) {
+        if (Math.abs(byRow[y] - 100) > 0.001) throw new Error('row ' + y + ' width ' + byRow[y] + ' at N=' + N);
+      });
+    });
+  });
+
+  /* ---- render ---- */
+
+  var out = document.getElementById('out');
+  var passed = results.filter(function (r) { return r.ok; }).length;
+  results.forEach(function (r) {
+    var div = document.createElement('div');
+    div.className = r.ok ? 'pass' : 'fail';
+    div.textContent = (r.ok ? 'PASS  ' : 'FAIL  ') + r.name + (r.ok ? '' : ' — ' + r.err);
+    out.appendChild(div);
+  });
+  var s = document.getElementById('summary');
+  s.textContent = passed + ' / ' + results.length + ' passed';
+  s.className = passed === results.length ? 'pass' : 'fail';
+  window.__TEST_RESULTS__ = { passed: passed, total: results.length, failures: results.filter(function (r) { return !r.ok; }) };
+})();
+</script>
+</body>
+</html>
